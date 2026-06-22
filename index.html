@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Realistic 3D DNA Transcription Simulation</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background-color: #020205;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+            cursor: grab;
+            touch-action: none;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+        }
+        body:active { cursor: grabbing; }
+        
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0; left: 0; z-index: 1;
+        }
+
+        /* SIMPLIFIED FLOATING LEGEND */
+        #legend-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            background: rgba(5, 5, 15, 0.75);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 15px;
+            border-radius: 12px;
+            color: #fff;
+            pointer-events: none;
+        }
+        .legend-title { font-size: 13px; font-weight: bold; margin-bottom: 8px; color: #a0a0ba; text-transform: uppercase; letter-spacing: 1px;}
+        .base-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; font-size: 11px; font-weight: 600; }
+        .base-item { display: flex; align-items: center; gap: 6px; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+        /* RESPONSIVE PLAY/PAUSE BUTTON */
+        #controls-container {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 100;
+        }
+        .action-btn {
+            background: linear-gradient(135deg, #0d0d1a, #15152a);
+            border: 2px solid #00f0ff;
+            color: #00f0ff;
+            padding: 16px 40px;
+            border-radius: 40px;
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: 2px;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: all 0.2s ease-in-out;
+            box-shadow: 0 0 20px rgba(0, 240, 255, 0.3);
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+        @media (hover: hover) {
+            .action-btn:hover { background: #00f0ff; color: #020205; box-shadow: 0 0 30px rgba(0, 240, 255, 0.7); transform: scale(1.03); }
+            .action-btn.paused:hover { background: #ff007f; color: #020205; box-shadow: 0 0 30px rgba(255, 0, 127, 0.7); }
+        }
+        .action-btn.paused { border-color: #ff007f; color: #ff007f; box-shadow: 0 0 20px rgba(255, 0, 127, 0.3); }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div id="legend-panel">
+        <div class="legend-title">Genetic Base Pairing</div>
+        <div class="base-grid">
+            <div class="base-item"><span class="dot" style="background: #0077ff;"></span> A (Adenine)</div>
+            <div class="base-item"><span class="dot" style="background: #ffcc00;"></span> T (Thymine)</div>
+            <div class="base-item"><span class="dot" style="background: #00ff66;"></span> C (Cytosine)</div>
+            <div class="base-item"><span class="dot" style="background: #ff6600;"></span> G (Guanine)</div>
+            <div class="base-item" style="grid-column: span 2; margin-top: 4px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 6px;">
+                <span class="dot" style="background: #ff007f;"></span> U (Uracil - mRNA copy)
+            </div>
+        </div>
+    </div>
+
+    <div id="controls-container">
+        <button id="playback-btn" class="action-btn">Pause Transcription</button>
+    </div>
+
+    <script>
+        // --- Core Scene Configuration ---
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x020205, 0.018);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const isMobile = window.innerWidth < 768;
+        camera.position.set(0, 12, isMobile ? 26 : 20);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true; controls.dampingFactor = 0.07;
+        controls.maxDistance = 40; controls.minDistance = 6;
+        controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+        // --- Bioluminescent Lighting ---
+        scene.add(new THREE.AmbientLight(0x0a0a15, 1.5));
+        const activeGlow = new THREE.PointLight(0x00f0ff, 3, 25);
+        scene.add(activeGlow);
+
+        // --- Define Science-Based Color Profiles ---
+        const baseColors = [
+            0x0077ff, // 0: Adenine (A) -> Pairs with T
+            0xffcc00, // 1: Thymine (T) -> Pairs with A
+            0x00ff66, // 2: Cytosine (C) -> Pairs with G
+            0xff6600  // 3: Guanine (G) -> Pairs with C
+        ];
+        const rnaUracilColor = 0xff007f; // Uracil (U) replaces Thymine in mRNA copies
+
+        // --- Structure Settings ---
+        const totalNodes = isMobile ? 50 : 64;
+        const spacing = 0.6;
+        const radius = 3.2;
+        const twist = 0.32;
+
+        const dnaNodes1 = [], dnaNodes2 = [], rungs = [], rnaNodes = [];
+        const sphereGeo = new THREE.SphereGeometry(0.24, 12, 12);
+        const rungGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 6);
+
+        // --- Build DNA Double Helix with Pattern Matching Bases ---
+        for(let i=0; i<totalNodes; i++) {
+            const y = (i - totalNodes/2) * spacing;
+            const angle = i * twist;
+
+            // Generate structured sequence loops: A-T (0-1) or C-G (2-3)
+            const type1 = (i % 2 === 0) ? (i % 4 === 0 ? 0 : 2) : (i % 4 === 1 ? 1 : 3);
+            const type2 = (type1 === 0) ? 1 : (type1 === 1) ? 0 : (type1 === 2) ? 3 : 2;
+
+            const mat1 = new THREE.MeshPhongMaterial({ color: baseColors[type1], emissive: baseColors[type1], emissiveIntensity: 0.2, shininess: 40 });
+            const mat2 = new THREE.MeshPhongMaterial({ color: baseColors[type2], emissive: baseColors[type2], emissiveIntensity: 0.2, shininess: 40 });
+
+            const n1 = new THREE.Mesh(sphereGeo, mat1);
+            const n2 = new THREE.Mesh(sphereGeo, mat2);
+            scene.add(n1); scene.add(n2);
+
+            // Connective ladder logic
+            const rungMat = new THREE.MeshStandardMaterial({ color: 0x1a1a2e, roughness: 0.5 });
+            const rung = new THREE.Mesh(rungGeo, rungMat);
+            scene.add(rung);
+
+            dnaNodes1.push({ mesh: n1, y: y, angle: angle, type: type1 });
+            dnaNodes2.push({ mesh: n2, y: y, angle: angle + Math.PI, type: type2 });
+            rungs.push({ mesh: rung, n1: n1, n2: n2 });
+
+            // Create corresponding single-sided mRNA parts matching strand 1
+            // In RNA: Transcription copies DNA sequence, replacing T (1) with U (Hot Pink)
+            const rnaColor = (type1 === 1) ? rnaUracilColor : baseColors[type1];
+            const rnaMat = new THREE.MeshPhongMaterial({ color: rnaColor, emissive: rnaColor, emissiveIntensity: 0.3, shininess: 60 });
+            const rnaMesh = new THREE.Mesh(sphereGeo, rnaMat);
+            rnaMesh.visible = false;
+            scene.add(rnaMesh);
+            rnaNodes.push({ mesh: rnaMesh, y: y, angle: angle });
+        }
+
+        // --- Build Enzyme Copier Bubble ---
+        const machineGroup = new THREE.Group();
+        const machineBody = new THREE.Mesh(
+            new THREE.SphereGeometry(4.8, 24, 24),
+            new THREE.MeshPhongMaterial({ color: 0x0f1124, transparent: true, opacity: 0.55, shininess: 15 })
+        );
+        machineGroup.add(machineBody);
+        scene.add(machineGroup);
+
+        // --- HTML Floating Text Label Helpers ---
+        function createTextLabel(text, color) {
+            const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.font = 'Bold 24px "Segoe UI", sans-serif'; ctx.fillStyle = color; ctx.textAlign = 'center';
+            ctx.fillText(text, 128, 40);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true }));
+            sprite.scale.set(5, 1.25, 1);
+            return sprite;
+        }
+
+        const labelDNA = createTextLabel("DNA TEMPLATE", "#00f0ff");
+        labelDNA.position.set(5, totalNodes * spacing * 0.42, 0);
+        scene.add(labelDNA);
+
+        const labelMachine = createTextLabel("RNA POLYMERASE", "#ffffff");
+        scene.add(labelMachine);
+
+        const labelmRNA = createTextLabel("mRNA STRAND", "#ff007f");
+        scene.add(labelmRNA);
+
+        // --- Ambient Free Floating Raw Nucleotides ---
+        const particleCount = isMobile ? 40 : 80;
+        const floatingParticles = [];
+        for(let i=0; i<particleCount; i++) {
+            // Raw materials mirror cell building block types (A, U, C, G)
+            const pType = i % 4;
+            const pColor = (pType === 1) ? rnaUracilColor : baseColors[pType];
+            const pMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), new THREE.MeshBasicMaterial({ color: pColor }));
+            pMesh.position.set((Math.random() - 0.5) * 26, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 26);
+            scene.add(pMesh);
+            floatingParticles.push({ mesh: pMesh, seed: Math.random() * 100, type: pType });
+        }
+
+        // --- Playback State Controls ---
+        let isRunning = true, virtualTime = 0;
+        const clock = new THREE.Clock();
+
+        // --- Physics & Processing Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (isRunning) virtualTime += clock.getDelta();
+            else clock.getDelta();
+
+            const t = virtualTime;
+            const machineY = Math.sin(t * 0.2) * (totalNodes * spacing * 0.32);
+            machineGroup.position.y = machineY;
+            activeGlow.position.set(0, machineY, 1);
+
+            // Dynamic tracking text updates
+            labelMachine.position.set(0, machineY + 5.5, 0);
+            labelmRNA.position.set(-6.5, machineY - 5, 2);
+
+            for(let i=0; i<totalNodes; i++) {
+                const d1 = dnaNodes1[i]; const d2 = dnaNodes2[i];
+                const r = rungs[i]; const m = rnaNodes[i];
+
+                const distance = Math.abs(d1.y - machineY);
+                let unzip = 1; let visibility = 1;
+
+                // Create the unzipping processing gap zone
+                if (distance < 5.0) {
+                    unzip = 1 + Math.exp(-Math.pow(distance / 2.0, 2)) * 3.0;
+                    visibility = Math.max(0, 1 - Math.exp(-Math.pow(distance / 1.4, 2)) * 2);
+                }
+
+                const x1 = Math.cos(d1.angle + t * 0.1) * (radius * unzip);
+                const z1 = Math.sin(d1.angle + t * 0.1) * (radius * unzip);
+                d1.mesh.position.set(x1, d1.y, z1);
+
+                const x2 = Math.cos(d2.angle + t * 0.1) * (radius * unzip);
+                const z2 = Math.sin(d2.angle + t * 0.1) * (radius * unzip);
+                d2.mesh.position.set(x2, d2.y, z2);
+
+                if (visibility <= 0.05) r.mesh.visible = false;
+                else {
+                    r.mesh.visible = true;
+                    const p1 = new THREE.Vector3(x1, d1.y, z1), p2 = new THREE.Vector3(x2, d2.y, z2);
+                    r.mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+                    r.mesh.scale.set(1, p1.distanceTo(p2), 1);
+                    r.mesh.lookAt(p2); r.mesh.rotateX(Math.PI / 2);
+                }
+
+                // If enzyme has passed this location, reveal completed single stranded mRNA ribbon peeling away
+                if (d1.y < machineY) {
+                    m.mesh.visible = true;
+                    const drift = Math.min(10, (machineY - d1.y) * 0.65);
+                    const mx = Math.cos(m.angle + t * 0.1) * (radius + drift);
+                    const mz = Math.sin(m.angle + t * 0.1) * (radius + drift);
+                    if (isRunning) m.mesh.position.lerp(new THREE.Vector3(mx, m.y, mz), 0.06);
+                } else {
+                    m.mesh.visible = false;
+                    m.mesh.position.set(x1, d1.y, z1);
+                }
+            }
+
+            // Raw Material attraction rules
+            floatingParticles.forEach(p => {
+                if (isRunning) {
+                    p.mesh.position.x += Math.sin(t + p.seed) * 0.012;
+                    p.mesh.position.z += Math.cos(t + p.seed) * 0.012;
+                }
+
+                const dToEnzyme = p.mesh.position.distanceTo(new THREE.Vector3(0, machineY, 0));
+                if(dToEnzyme < 10 && dToEnzyme > 1) {
+                    if (isRunning) p.mesh.position.lerp(new THREE.Vector3(0, machineY, 0), 0.04);
+                } 
+                if (dToEnzyme <= 1) {
+                    // Reset consumed building blocks out into ambient space
+                    p.mesh.position.set((Math.random() - 0.5) * 26, machineY + (Math.random() > 0.5 ? 12 : -12), (Math.random() - 0.5) * 26);
+                }
+            });
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // --- Interaction Event Management ---
+        const btn = document.getElementById('playback-btn');
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            isRunning = !isRunning;
+            if (isRunning) { btn.innerText = "Pause Transcription"; btn.classList.remove('paused'); } 
+            else { btn.innerText = "Start Transcription"; btn.classList.add('paused'); }
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        clock.start();
+        animate();
+    </script>
+</body>
+</html>
